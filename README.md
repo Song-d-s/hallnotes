@@ -41,7 +41,9 @@ hallnotes serve --root ~/Music/recordings
 Your browser opens at http://127.0.0.1:8765. The server listens only on your own machine and only reads
 and writes inside the `--root` folder. To update later, run `git pull`, then `pip install .` again.
 
-In the app:
+In the app, a strip at the top lists the five steps (analyze, check the start and end, fix noises, preview, export);
+click one to go there, or **Hide** it for good. **Help** opens a guide for people new to mastering: the steps with
+pictures, what to listen for, what to try when something sounds wrong, and what the terms mean. In more detail:
 
 1. Choose a recording from the list and click **Analyze**.
 2. Read the **Recommendations**. **Check first** lists problems in the file; **Suggested settings** are
@@ -49,10 +51,13 @@ In the app:
    the music starts and ends and the applause starts, applied only when you choose; **Notes** explain what
    was measured. If you change a value yourself (in Settings, with a marker, or by loading a variant's
    settings), its card shows your value next to the suggested one, with **Use suggested** to switch back.
+   **Whole original recording**, under **Variants**, plays all of it as it is.
 3. Check the **Noises** tab: **Play** a candidate to hear 3 seconds at master level, and choose a preset
    from **repair as…** for the ones you want removed.
-4. Check where the music starts and ends and where the applause starts. Zoom in until you can see the
-   moment (the time under the mouse is shown), or click there, **Play original**, and pause on what you hear.
+4. Check where the music starts and ends and where the applause starts. The cards under **Detected times to
+   check** have buttons that play a few seconds around each time; click **Apply** if it's right. To set one
+   yourself, zoom in until you can see the moment (the time under the mouse is shown), or click there,
+   **Play original**, and pause on what you hear.
    Then click **Music start**, **Music end** or **Applause duck start** (keys S, E, D): each is set at the
    playhead, or at the selection if nothing is playing.
 5. Select a passage on the waveform and click **Render preview of selection**. Change a setting and render
@@ -93,7 +98,8 @@ replaces in `hallnotes/<recording>/history/` (the last 30), so a save you regret
 one back. Variants are never overwritten either: each new one gets the next free letter. The Analyze button
 reads **Open project** for recordings that already have one, and the list marks them.
 
-To begin again from the recommendations, click **Start fresh** in the Finish panel. The project moves to
+To begin again, click **Start fresh** in the Finish panel. The recording is analyzed again and gets new
+recommendations, based on your current defaults. The old project moves to
 `history/` as `archived-…`, where it is kept for good, and its preview variants are deleted. Exports stay
 where they are.
 
