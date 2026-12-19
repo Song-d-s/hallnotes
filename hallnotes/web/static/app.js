@@ -384,18 +384,77 @@ function selectAll() {
   if (!S.a) return;
   S.sel = [0, S.a.duration]; updateSel(); drawWave();
 }
+// Edges of the noise sample and the repairs can be dragged, but only where the region is wide enough on screen to tell
+// its two edges apart (zoom in for a short repair), so a click or selection near one never changes it by accident.
+const EDGE_PX = 6, EDGE_MIN_W = 18, EDGE_MOVE_PX = 3;
+const edgesShown = ([a, b]) => ((b - a) / (S.view[1] - S.view[0])) * W.cv.clientWidth >= EDGE_MIN_W;
+function hitRegionEdge(x) {   // the nearest draggable edge within reach of x, or null
+  const w = W.cv.clientWidth;
+  if (!S.a || !S.view || !w) return null;
+  let best = null, dist = EDGE_PX;
+  const look = (pair, hit) => {
+    if (!edgesShown(pair)) return;
+    pair.forEach((t, edge) => {
+      const ex = ((t - S.view[0]) / (S.view[1] - S.view[0])) * w, d = Math.abs(x - ex);
+      if (ex >= 0 && ex <= w && (d < dist || (!best && d === dist))) { dist = d; best = { ...hit, edge }; }
+    });
+  };
+  (S.cfg.repairs || []).forEach((r, ri) => (r.events || []).forEach((ev, ei) => look(ev, { kind: "repair", ri, ei })));
+  if (S.cfg.noise_region) look(S.cfg.noise_region, { kind: "noise" });
+  return best;
+}
+function regionPair(hit) {
+  if (!hit) return null;
+  if (hit.kind === "noise") return S.cfg.noise_region || null;
+  const r = (S.cfg.repairs || [])[hit.ri];
+  return r && r.events ? r.events[hit.ei] || null : null;
+}
 function setupWave() {
   W.cv = $("#wave"); W.ctx = W.cv.getContext("2d"); loadColors(); setupScroll();
   const x2t = (x) => Math.min(S.a.duration, Math.max(0, S.view[0] + (x / W.cv.clientWidth) * (S.view[1] - S.view[0])));   // never outside the recording
   const xOf = (e) => e.clientX - W.cv.getBoundingClientRect().left;   // works outside the canvas too
-  W.cv.addEventListener("mousedown", (e) => { if (!S.a) return; W.drag = x2t(xOf(e)); S.sel = [W.drag, W.drag]; });
-  W.cv.addEventListener("mousemove", (e) => { if (S.a && W.drag == null) { S.hover = x2t(xOf(e)); drawWave(); } });
-  W.cv.addEventListener("mouseleave", () => { S.hover = null; drawWave(); });
+  W.cv.addEventListener("mousedown", (e) => {
+    if (!S.a) return;
+    const hit = hitRegionEdge(xOf(e));
+    if (hit) { W.edgeDrag = { ...hit, x0: xOf(e), from: regionPair(hit)[hit.edge], moved: false }; return; }
+    W.drag = x2t(xOf(e)); S.sel = [W.drag, W.drag];
+  });
+  W.cv.addEventListener("mousemove", (e) => {
+    if (!S.a || W.drag != null || W.edgeDrag) return;
+    const x = xOf(e), hit = hitRegionEdge(x);
+    W.edgeHover = hit;
+    W.cv.style.cursor = hit ? "ew-resize" : "";
+    S.hover = hit ? null : x2t(x);
+    drawWave();
+  });
+  W.cv.addEventListener("mouseleave", () => {
+    S.hover = null; W.edgeHover = null;
+    if (!W.edgeDrag) W.cv.style.cursor = "";
+    drawWave();
+  });
   window.addEventListener("mousemove", (e) => {   // on the window, so dragging past either end stops at 0 or the end
+    if (W.edgeDrag) {
+      const d = W.edgeDrag, pair = regionPair(d), dx = xOf(e) - d.x0;
+      if (!d.moved && Math.abs(dx) < EDGE_MOVE_PX) return;   // still a click
+      d.moved = true;
+      if (pair) {   // moved by the distance dragged, so the edge doesn't jump to the pointer
+        const t = r2(d.from + (dx / W.cv.clientWidth) * (S.view[1] - S.view[0])), minGap = 0.02;
+        if (d.edge === 0) pair[0] = Math.max(0, Math.min(t, r2(pair[1] - minGap)));
+        else pair[1] = Math.min(r2(S.a.duration), Math.max(t, r2(pair[0] + minGap)));
+        drawWave();
+      }
+      return;
+    }
     if (W.drag == null) return;
     const t = x2t(xOf(e)); S.sel = [Math.min(W.drag, t), Math.max(W.drag, t)]; drawWave();
   });
   window.addEventListener("mouseup", (e) => {
+    if (W.edgeDrag) {
+      const d = W.edgeDrag;
+      W.edgeDrag = null; W.edgeHover = null; W.cv.style.cursor = "";
+      if (d.moved) { refresh(); return; }
+      W.drag = x2t(d.x0); S.sel = [W.drag, W.drag];   // not dragged: a click like any other
+    }
     if (W.drag == null) return;
     W.drag = null;
     if (S.sel && S.sel[1] - S.sel[0] < 0.05) {  // a click: candidate marker or 20 s selection
@@ -464,8 +523,22 @@ function drawWave() {
   (A.applause || []).forEach(([a, b]) => band(a, b, rgba(C.applause, .16)));
   const tr = effTrim(c);
   if (tr) { band(0, tr[0] || 0, "rgba(0,0,0,.5)"); if (tr[1]) band(tr[1], A.duration, "rgba(0,0,0,.5)"); }
-  if (c.noise_region) band(c.noise_region[0], c.noise_region[1], rgba(C.noise, .32));
-  (c.repairs || []).forEach((r) => (r.events || []).forEach(([a, b]) => band(a, b, r.enabled === false ? rgba(C.repair, .15) : rgba(C.repair, .45))));
+  const edgeHandle = (t, col, active) => {
+    const x = t2x(t); if (x < 0 || x > w) return;
+    ctx.fillStyle = col;
+    ctx.fillRect(x - (active ? 1.5 : 0.5), 0, active ? 3 : 1.5, H);
+  };
+  const sameEdge = (h, kind, ri, ei, edge) => h && h.kind === kind && h.edge === edge && (kind !== "repair" || (h.ri === ri && h.ei === ei));
+  if (c.noise_region) {
+    band(c.noise_region[0], c.noise_region[1], rgba(C.noise, .32));
+    if (edgesShown(c.noise_region)) c.noise_region.forEach((t, edge) =>
+      edgeHandle(t, C.noise, sameEdge(W.edgeDrag || W.edgeHover, "noise", 0, 0, edge)));
+  }
+  (c.repairs || []).forEach((r, ri) => (r.events || []).forEach(([a, b], ei) => {
+    band(a, b, r.enabled === false ? rgba(C.repair, .15) : rgba(C.repair, .45));
+    if (edgesShown([a, b])) [a, b].forEach((t, edge) =>
+      edgeHandle(t, C.repair, sameEdge(W.edgeDrag || W.edgeHover, "repair", ri, ei, edge)));
+  }));
   // waveform
   const P = detailCovers() ? S.detail : Object.assign({ t0: 0 }, A.peaks), mid = H / 2;
   scheduleDetail(w);
