@@ -12,6 +12,7 @@ const S = {
   exports: [],     // export history, kept in the project file
   project: null,   // what the project file had when opened (created time etc.)
   projectFile: null, savedAt: null, dirty: false,
+  compareProfiles: null,   // null: all profiles; string[]: saved subset of profile IDs for Compare profiles
   defaults: {},    // pipeline defaults, from /api/info
 };
 
@@ -100,7 +101,7 @@ async function init() {
   $("#mk-duck").onclick = () => markAt("duck");
   $("#btn-noise").onclick = () => { S.cfg.noise_region = S.sel.map(r2); refresh(); };
   $("#btn-repair").onclick = () => { addRepair(S.sel[0], S.sel[1], "burst"); showTab("repairs"); };
-  $("#btn-compare").onclick = compareSets;
+  $("#btn-compare").onclick = openCompareDialog;
   $("#btn-zoomall").onclick = zoomAll;
   $("#btn-selall").onclick = selectAll;
   $("#btn-fresh").onclick = () => startFresh();
@@ -137,7 +138,7 @@ async function analyze() {
     S.path = path; S.a = r.analysis; S.recs = r.recommendations; S.applied = new Set(); S.prev = {};
     showWork();   // before drawing: the waveform needs its width
     S.view = [0, S.a.duration]; S.sel = null; S.variants = []; S.excerpt = null; S.active = -1;
-    S.excerpts = []; S.exports = []; S.notNoise = []; S.project = r.project; S.projectFile = r.project_file; S.savedAt = null;
+    S.excerpts = []; S.exports = []; S.notNoise = []; S.project = r.project; S.projectFile = r.project_file; S.savedAt = null; S.compareProfiles = null;
     showFormats();   // all four, unless the project says otherwise
     const p = r.project;
     S.suggested = r.suggested;
@@ -152,6 +153,7 @@ async function analyze() {
       S.excerpts = (p.excerpts || []).map((ex) => ({ excerpt: inRec(ex.excerpt), items: ex.items.map(fromStored) }));
       S.exports = p.exports || [];
       S.notNoise = p.false_positives || [];
+      S.compareProfiles = Array.isArray(p.compare_profiles) ? p.compare_profiles.slice() : null;
       showFormats(p.export_formats);
       if (S.excerpts.length) showExcerpt(S.excerpts.length - 1);
       S.savedAt = p.imported_from ? null : p.modified;
@@ -210,9 +212,11 @@ function saveProject(quiet = false, force = false) {
 }
 function projectData() {
   keepOpening();
-  return { tab: S.tab, kept: S.kept, sound: S.sound, opening_times: S.openingKeep, created: S.project && S.project.created, settings: S.cfg, applied: [...S.applied], view: S.view,
+  const data = { tab: S.tab, kept: S.kept, sound: S.sound, opening_times: S.openingKeep, created: S.project && S.project.created, settings: S.cfg, applied: [...S.applied], view: S.view,
     selection: S.sel, excerpts: S.excerpts.map((ex) => ({ excerpt: ex.excerpt, items: ex.items.map(toStored) })),
     exports: S.exports, export_formats: chosenFormats(), false_positives: S.notNoise };
+  if (S.compareProfiles) data.compare_profiles = S.compareProfiles;
+  return data;
 }
 async function saveNow(quiet, force) {
   if (!S.path) return;
@@ -1044,14 +1048,62 @@ function customizeSound() {
   status("Custom now starts from these values. Change what you like; the presets stay as they are.");
 }
 
-// Compare profiles: one variant of the selection per sound profile, to switch between while playing.
+const hasCustomSound = () => !!(S.sound && (S.sound.custom || (S.sound.set === "custom" && soundOf(S.cfg))));
+function availableCompareProfiles() {
+  const out = [];
+  if (hasCustomSound()) out.push({ id: "custom", label: "Custom" });
+  for (const [id, p] of presetList()) out.push({ id, label: p.label });
+  return out;
+}
+function chosenCompareIds() {
+  const avail = availableCompareProfiles().map((x) => x.id);
+  if (!S.compareProfiles) return avail;
+  const want = new Set(S.compareProfiles);
+  return avail.filter((id) => want.has(id));
+}
+function openCompareDialog() {
+  if (!previewRange()) return;   // nothing is added until Render, so Cancel leaves the variants as they were
+  const dlg = $("#compare-dlg"), avail = availableCompareProfiles(), selected = new Set(chosenCompareIds());
+  const boxes = avail.map(({ id, label }) => {
+    const cb = h("input", { type: "checkbox", value: id, checked: selected.has(id) });
+    return { id, cb, row: h("div", { class: "row" }, h("label", { class: "chk" }, cb, label)) };
+  });
+  const renderBtn = h("button", { type: "button", class: "primary", onclick: async () => {
+    // all ticked is saved as no choice, so profiles made later are included too
+    S.compareProfiles = boxes.every((b) => b.cb.checked) ? null : boxes.filter((b) => b.cb.checked).map((b) => b.id);
+    markDirty(); dlg.close();
+    await compareSets();
+  } }, "Render selected");
+  const sync = () => { renderBtn.disabled = !boxes.some((b) => b.cb.checked); };
+  boxes.forEach((b) => b.cb.addEventListener("change", sync));
+  sync();
+  dlg.replaceChildren(
+    h("div", { class: "prefs-head" },
+      h("button", { type: "button", class: "dlg-close", "aria-label": "Close compare profiles", title: "Close (Esc)", onclick: () => dlg.close() }, "×"),
+      h("h2", {}, "Compare profiles"),
+      h("p", { class: "muted" }, "Choose which profiles to render for this selection. Your choice is remembered in this project.")),
+    h("div", { style: "margin:10px 0;" }, ...boxes.map((b) => b.row)),
+    h("div", { class: "row", style: "margin-top:14px;" },
+      renderBtn,
+      h("button", { type: "button", class: "quiet", onclick: () => { boxes.forEach((b) => { b.cb.checked = true; }); sync(); } }, "All"),
+      h("button", { type: "button", class: "quiet", onclick: () => { boxes.forEach((b) => { b.cb.checked = false; }); sync(); } }, "None"),
+      h("button", { type: "button", class: "quiet", onclick: () => dlg.close() }, "Cancel"))
+  );
+  dlg.showModal();
+}
+
+// Compare profiles: one variant of the selection per chosen sound profile, to switch between while playing.
 async function compareSets() {
   const ex = previewExcerpt();
   if (!ex) return;
-  const sets = presetList(), mine = S.sound && (S.sound.custom || (S.sound.set === "custom" && soundOf(S.cfg)));
+  const chosen = new Set(chosenCompareIds());
+  const mine = chosen.has("custom") && S.sound && (S.sound.custom || (S.sound.set === "custom" && soundOf(S.cfg)));
+  const sets = presetList().filter(([id]) => chosen.has(id));
   const custom = !!mine;
+  if (!custom && !sets.length) return;
   let n = 0;
-  await busy(`Rendering ${sets.length + (custom ? 1 : 0)} profiles…`, async () => {
+  const total = sets.length + (custom ? 1 : 0);
+  await busy(`Rendering ${total} profile${total === 1 ? "" : "s"}…`, async () => {
     if (custom) {   // the piece's own (custom) sound first, to hear it against the sets
       status(`Rendering your Custom settings…`, true, $("#sel-status"));
       await renderVariant(ex, withSet(S.cfg, mine), "Custom", "custom");
@@ -1065,7 +1117,8 @@ async function compareSets() {
     await saveProject(true);
   }, { where: "#sel-status", button: "#btn-compare" });
   const loud = sets.some(([, p]) => p.prefs.target_lufs != null && p.prefs.target_lufs !== (S.cfg.target_lufs ?? -19));
-  status(`Rendered ${sets.length} profiles${custom ? " and your Custom settings" : ""}. Click one while playing to switch at the same moment.` +
+  const what = [sets.length ? `${sets.length} profile${sets.length === 1 ? "" : "s"}` : "", custom ? "your Custom settings" : ""].filter(Boolean).join(" and ");
+  status(`Rendered ${what}. Click one while playing to switch at the same moment.` +
     (loud ? " Profiles with a different loudness target play at that level: louder tends to sound better, so listen past it." : ""),
     false, $("#sel-status"));
 }
@@ -1393,14 +1446,20 @@ function summary(c) {
     `${c.target_lufs} LUFS`, `${(c.repairs || []).filter((r) => r.enabled !== false).length} repairs`].filter(Boolean).join(" · ");
 }
 // The selection, limited to the part in the master (a trimmed head or tail isn't rendered, and the original must
-// match the variant), with its excerpt shown. null (with a message) if too little of it is in the master.
-function previewExcerpt() {
+// match the variant). null (with a message) if too little of it is in the master. Changes nothing.
+function previewRange() {
   const tr = effTrim(S.cfg) || [], t0 = tr[0] || 0, t1 = tr[1] || S.a.duration;
   const ex = [Math.max(S.sel[0], t0), Math.min(S.sel[1], t1)].map(r2);
   if (ex[1] - ex[0] < 0.2) {
     status(`The selection is outside the master, which runs from ${fmt(t0)} to ${fmt(t1)} (it starts just before the music span). Select a passage inside it.`, false, $("#sel-status"));
     return null;
   }
+  return ex;
+}
+// The same, selected and with its excerpt shown (added if it's new).
+function previewExcerpt() {
+  const ex = previewRange();
+  if (!ex) return null;
   if (ex[0] !== r2(S.sel[0]) || ex[1] !== r2(S.sel[1])) { S.sel = ex.slice(); updateSel(); drawWave(); }
   let i = S.excerpts.findIndex((e) => e.excerpt[0] === ex[0] && e.excerpt[1] === ex[1]);
   if (i < 0) { S.excerpts.push({ excerpt: ex, items: [] }); i = S.excerpts.length - 1; }

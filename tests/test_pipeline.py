@@ -557,6 +557,18 @@ def test_remove_variants_only_touches_this_recordings_variants(raw):
     assert outside.is_file() and Path(raw).is_file()
 
 
+def test_compare_profiles_round_trip(tmp_path):
+    """compare_profiles saved in a project is preserved on reload."""
+    from hallnotes import project
+    src = tmp_path / "piece-RAW.wav"
+    src.write_bytes(b"")
+    proj = project.new(src)
+    proj["compare_profiles"] = ["custom", "defaults", "warm"]
+    project.save(src, proj)
+    loaded = project.load(src)
+    assert loaded["compare_profiles"] == ["custom", "defaults", "warm"]
+
+
 def test_hidden_steps_are_remembered(own_prefs_file):
     """Kept in a file, not the browser: the Mac app's port changes at each launch. A damaged file isn't fatal."""
     from fastapi.testclient import TestClient
