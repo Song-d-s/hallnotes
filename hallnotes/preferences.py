@@ -166,12 +166,16 @@ def check_prefs(values):
     return out
 
 
+def _known(values):
+    """Only the preferences that still exist: a file saved by an older version may hold one that has been removed."""
+    return {k: v for k, v in values.items() if k in PREF_SPEC}
+
+
 def load_prefs(path=None):
     """The preferences in use: the defaults, with the values saved in the file at `path` on top."""
     p = dict(DEFAULT_PREFS)
     if path and Path(path).exists():
-        saved = json.loads(Path(path).read_text())
-        p.update({k: v for k, v in saved.items() if k in PREF_SPEC})
+        p.update(_known(json.loads(Path(path).read_text())))
     return p
 
 
@@ -213,7 +217,7 @@ def load_sets(path):
     """Your named profiles, {name: preferences}. A missing or damaged file gives none."""
     try:
         d = json.loads(Path(path).read_text())
-        return d if isinstance(d, dict) else {}
+        return {name: _known(v) for name, v in d.items()} if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
 
