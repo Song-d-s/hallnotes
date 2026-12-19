@@ -557,6 +557,20 @@ def test_remove_variants_only_touches_this_recordings_variants(raw):
     assert outside.is_file() and Path(raw).is_file()
 
 
+def test_require_ffmpeg_gives_install_instructions(monkeypatch):
+    from hallnotes import measure
+    measure.ffmpeg.cache_clear()
+    monkeypatch.delenv("HALLNOTES_FFMPEG", raising=False)
+    monkeypatch.setattr(measure.shutil, "which", lambda _name: None)
+    with pytest.raises(RuntimeError, match="brew install ffmpeg"):
+        measure.require_ffmpeg()
+    measure.ffmpeg.cache_clear()
+    monkeypatch.setenv("HALLNOTES_FFMPEG", "/nope/ffmpeg")   # a wrong setting is named, not the PATH
+    with pytest.raises(RuntimeError, match="HALLNOTES_FFMPEG is set to /nope/ffmpeg"):
+        measure.require_ffmpeg()
+    measure.ffmpeg.cache_clear()
+
+
 def test_compare_profiles_round_trip(tmp_path):
     """compare_profiles saved in a project is preserved on reload."""
     from hallnotes import project

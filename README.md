@@ -26,7 +26,18 @@ On macOS, the built-in `python3` is 3.9, which is too old. Install both with [Ho
 brew install python ffmpeg
 ```
 
-Then install Hallnotes and start it:
+Then install Hallnotes and start it. The short way uses [pipx](https://pipx.pypa.io/) (on macOS, `brew install pipx`)
+and git:
+
+```bash
+pipx install git+https://github.com/sstewart-architect/hallnotes.git
+hallnotes serve --root ~/Music/recordings
+```
+
+If the `hallnotes` command isn't found, run `pipx ensurepath` and open a new terminal. To update later, run
+`pipx reinstall hallnotes`.
+
+Or, to have the source code too, clone the repository:
 
 ```bash
 git clone https://github.com/sstewart-architect/hallnotes.git
@@ -39,7 +50,7 @@ hallnotes serve --root ~/Music/recordings
 ```
 
 Your browser opens at http://127.0.0.1:8765. The server listens only on your own machine and only reads
-and writes inside the `--root` folder. To update later, run `git pull`, then `pip install .` again.
+and writes inside the `--root` folder. To update a clone later, run `git pull`, then `pip install .` again.
 
 In the app, a strip at the top lists the five steps (analyze, check the start and end, fix noises, preview, export);
 click one to go there, or **Hide** it for good. **Help** opens a guide for people new to mastering: the steps with
